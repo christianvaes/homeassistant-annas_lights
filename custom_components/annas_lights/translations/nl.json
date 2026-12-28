@@ -24,7 +24,7 @@
         "title": "Vul de code in"
       },
       "confirm": {
-        "description": "Wil je {name} toevoegen? Voeg alleen je eigen lampjes toe.",
+        "description": "Wil je {name} toevoegen?",
         "title": "Lampjes toevoegen"
       },
       "reauth_confirm": {

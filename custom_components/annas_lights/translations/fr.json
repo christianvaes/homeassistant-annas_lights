@@ -24,7 +24,7 @@
         "title": "Saisir le code"
       },
       "confirm": {
-        "description": "Voulez-vous ajouter {name} ? N'ajoutez que vos propres lumières.",
+        "description": "Voulez-vous ajouter {name} ?",
         "title": "Ajouter les lumières"
       },
       "reauth_confirm": {

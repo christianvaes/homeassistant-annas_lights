@@ -24,7 +24,7 @@
         "title": "Enter the code"
       },
       "confirm": {
-        "description": "Do you want to add {name}? Only add your own lights.",
+        "description": "Do you want to add {name}?",
         "title": "Add the lights"
       },
       "reauth_confirm": {

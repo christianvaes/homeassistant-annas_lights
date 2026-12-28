@@ -24,7 +24,7 @@
         "title": "Code eingeben"
       },
       "confirm": {
-        "description": "Möchtest du {name} hinzufügen? Füge nur deine eigenen Lichter hinzu.",
+        "description": "Möchtest du {name} hinzufügen?",
         "title": "Lichter hinzufügen"
       },
       "reauth_confirm": {
