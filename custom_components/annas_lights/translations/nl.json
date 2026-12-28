@@ -42,7 +42,7 @@
           "address": "Lampjes"
         },
         "data_description": {
-          "address": "Tussen haakjes staat de code van de lampjes. Vergelijk die met de code in de app Annas Lights."
+          "address": "Zijn er meer sets binnen bereik, dan staat de dichtstbijzijnde bovenaan."
         },
         "description": "Deze lampjes zijn binnen bereik.",
         "title": "Kies de lampjes"

@@ -1,179 +1,270 @@
-"""The Bluetooth connection to one controller, open only while it is needed.
+"""Stay connected to one controller, so that the lights react right away.
 
-The controller takes one connection at a time. Closing it right after a command
-keeps the app usable and does not hold a connection of a Bluetooth proxy.
+The controller takes one connection at a time and sends out nothing while it is
+connected. The lights are therefore in reach when they are connected or when
+Home Assistant receives them.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+import contextlib
 import logging
-import secrets
 from typing import Final
 
-from bleak.exc import BleakError
-from bleak_retry_connector import (
-    BLEAK_RETRY_EXCEPTIONS,
-    BleakClientWithServiceCache,
-    establish_connection,
-)
-
 from homeassistant.components import bluetooth
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
+from homeassistant.const import CONF_ADDRESS, CONF_CODE, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
 
-from .const import NAME
-from .telink import (
-    COMMAND_UUID,
-    ENABLE_NOTIFY,
-    LOGIN_UUID,
-    NONCE_SIZE,
-    NOTIFY_UUID,
-    Command,
-    LoginRefusedError,
-    Session,
-    controller_id,
-    is_telink,
-    is_valid_code,
-    login_request,
+from .connection import (
+    CannotConnectError,
+    Connection,
+    advertised_code,
 )
+from .telink import Command, LoginRefusedError
 
 _LOGGER = logging.getLogger(__name__)
 
-CONNECT_ATTEMPTS: Final = 3
-SESSION_ATTEMPTS: Final = 2
-SESSION_TIMEOUT: Final = 20
+SEND_ATTEMPTS: Final = 2
 
-# The controller does not confirm a command, so give it time to take it in.
-CONNECT_PAUSE: Final = 0.5
-COMMAND_PAUSE: Final = 0.5
-CLOSE_PAUSE: Final = 1.0
+# After a loss the controller first has to send itself out again.
+RECONNECT_PAUSE: Final = 5
+FIRST_RETRY: Final = 10
+LAST_RETRY: Final = 300
 
-
-class CannotConnectError(Exception):
-    """The controller is out of reach or the connection failed."""
-
-
-def advertised_code(hass: HomeAssistant, address: str) -> str | None:
-    """Return the code the controller sends out as its name."""
-    info = bluetooth.async_last_service_info(hass, address, connectable=True)
-    # Without a name in the advertisement, Home Assistant fills in the address.
-    if info is None or info.name == address or not is_valid_code(info.name):
-        return None
-    return info.name
+# A connection that ends sooner counts as a failed one.
+STABLE_AFTER: Final = 60
 
 
 class Controller:
-    """Log in to one controller and send it commands."""
+    """The connection of one config entry."""
 
-    def __init__(self, hass: HomeAssistant, address: str, code: str) -> None:
-        """Remember how to reach the controller, without connecting yet."""
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry[Controller]) -> None:
+        """Prepare, without connecting yet."""
         self._hass = hass
+        self._entry = entry
+        self._connection: Connection | None = None
+        self._received = False
+        self._was_available = False
+        self._stopped = False
+        self._opened_at = float("-inf")
+        self._connecting: asyncio.Timeout | None = None
         self._lock = asyncio.Lock()
-        self.address = address
-        self.code = code
+        self._wake = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+        self._listener: Callable[[], None] | None = None
+        self.address: str = entry.data[CONF_ADDRESS]
         self.last_error: str | None = None
+        self.signal_strength: int | None = None
+        self.product_id: bytes | None = None
 
-    async def async_login(self) -> None:
-        """Check the code, without sending a command."""
-        async with self._lock:
-            await self._async_send(self.code, ())
+    @property
+    def connected(self) -> bool:
+        """Tell whether a command can be sent right away."""
+        return self._connection is not None and self._connection.is_open
 
-    async def async_send(self, commands: Sequence[Command]) -> None:
-        """Log in and send the commands in order.
+    @property
+    def available(self) -> bool:
+        """Tell whether the lights are in reach."""
+        return self.connected or self._received
 
-        When the controller refuses the code, the code it sends out now is tried
-        once, as that changes when the lights are paired again in the app.
-        """
-        async with self._lock:
-            try:
-                await self._async_send_with_newest_code(commands)
-            except (CannotConnectError, LoginRefusedError) as err:
-                self.last_error = type(err.__cause__ or err).__name__
-                raise
-            self.last_error = None
-
-    async def _async_send_with_newest_code(self, commands: Sequence[Command]) -> None:
-        # Read it first. Once connected, the name can change to an internal one.
-        code = advertised_code(self._hass, self.address)
-        try:
-            await self._async_send(self.code, commands)
-        except LoginRefusedError:
-            if code is None or code == self.code:
-                raise
-            await self._async_send(code, commands)
-            self.code = code
-
-    async def _async_send(self, code: str, commands: Sequence[Command]) -> None:
-        """Send again when the connection drops. Every command sets a fixed state."""
-        for attempt in range(1, SESSION_ATTEMPTS + 1):
-            controller, client = await self._async_connect()
-            try:
-                async with asyncio.timeout(SESSION_TIMEOUT):
-                    await self._async_session(client, controller, code, commands)
-            except BLEAK_RETRY_EXCEPTIONS as err:
-                _LOGGER.debug("Attempt %s failed: %s", attempt, type(err).__name__)
-                if attempt == SESSION_ATTEMPTS:
-                    raise CannotConnectError from err
-            else:
-                return
-            finally:
-                await self._async_disconnect(client)
-
-    async def _async_connect(self) -> tuple[bytes, BleakClientWithServiceCache]:
-        """Connect, and return what the encryption needs from the advertisement."""
-        info = bluetooth.async_last_service_info(
+    @callback
+    def async_start(self) -> None:
+        """Follow whether the lights are in reach, and connect when they are."""
+        self._received = self._was_available = bluetooth.async_address_present(
             self._hass, self.address, connectable=True
         )
-        # Without the address in it, the controller would ignore every command.
-        if info is None or not is_telink(info.manufacturer_data):
+        for remove in (
+            bluetooth.async_track_unavailable(
+                self._hass, self._async_not_received, self.address, connectable=True
+            ),
+            bluetooth.async_register_callback(
+                self._hass,
+                self._async_received,
+                bluetooth.BluetoothCallbackMatcher(
+                    address=self.address, connectable=True
+                ),
+                bluetooth.BluetoothScanningMode.PASSIVE,
+            ),
+            self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._async_ha_stops),
+        ):
+            self._entry.async_on_unload(remove)
+        self._task = self._entry.async_create_background_task(
+            self._hass, self._async_stay_connected(), "Anna's Lights connection"
+        )
+
+    async def async_stop(self) -> None:
+        """Disconnect for good, which frees the lights for the app."""
+        self._stopped = True
+        if self._connecting is not None and not self._connecting.expired():
+            self._connecting.reschedule(self._hass.loop.time())
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.wait([self._task])
+        async with self._lock:
+            if self._connection is not None:
+                await self._connection.async_close()
+
+    @callback
+    def async_listen(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call the listener when the lights come in reach or leave."""
+        self._listener = listener
+
+        @callback
+        def remove() -> None:
+            self._listener = None
+
+        return remove
+
+    async def async_send(self, commands: Sequence[Command]) -> None:
+        """Send the commands, again when the connection turns out to be gone.
+
+        Sending twice does no harm, as every command sets a fixed state.
+        """
+        async with self._lock:
+            for attempt in range(1, SEND_ATTEMPTS + 1):
+                connection = await self._async_connect()
+                try:
+                    await connection.async_send(commands)
+                except CannotConnectError as err:
+                    await connection.async_close()
+                    self._async_lost()
+                    if attempt == SEND_ATTEMPTS:
+                        self._set_error(err)
+                        raise
+                else:
+                    return
+
+    async def _async_stay_connected(self) -> None:
+        """Connect again after a loss, with longer pauses while that fails."""
+        retry = FIRST_RETRY
+        while True:
+            self._wake.clear()
+            pause = None
+            if self._received and not self.connected:
+                try:
+                    async with self._lock:
+                        await self._async_connect()
+                except LoginRefusedError:
+                    _LOGGER.debug("Waiting for a new code")
+                    pause = LAST_RETRY
+                except CannotConnectError:
+                    pause = retry
+                except Exception as err:
+                    # Its text can hold the address, so log only what it is.
+                    _LOGGER.error("Unexpected error: %s", type(err).__name__)  # noqa: TRY400
+                    self._set_error(err)
+                    pause = retry
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(pause):
+                    await self._wake.wait()
+            if self._hass.loop.time() - self._opened_at >= STABLE_AFTER:
+                retry = FIRST_RETRY if pause is None else min(retry * 2, LAST_RETRY)
+            elif not self.connected:
+                if pause is None:
+                    await asyncio.sleep(retry)
+                retry = min(retry * 2, LAST_RETRY)
+            await asyncio.sleep(RECONNECT_PAUSE)
+
+    async def _async_connect(self) -> Connection:
+        """Return an open connection. When refused, try the code sent out now.
+
+        That code changes when the lights are paired again in the app.
+        """
+        if self._connection is not None and self._connection.is_open:
+            return self._connection
+        if self._stopped:
             raise CannotConnectError
+        # Read it first. Once connected, the name can change to an internal one.
+        advertised = advertised_code(self._hass, self.address)
+        stored = self._entry.data[CONF_CODE]
         try:
-            # The name ends up in log messages, so it is not the one with the code.
-            client = await establish_connection(
-                BleakClientWithServiceCache,
-                info.device,
-                NAME,
-                max_attempts=CONNECT_ATTEMPTS,
-            )
-        except BLEAK_RETRY_EXCEPTIONS as err:
+            try:
+                connection = await self._async_open(stored)
+            except LoginRefusedError:
+                if advertised is None or advertised == stored:
+                    raise
+                connection = await self._async_open(advertised)
+                self._async_save_code(advertised)
+        except LoginRefusedError as err:
+            self._set_error(err)
+            self._entry.async_start_reauth(self._hass)
+            raise
+        except CannotConnectError as err:
+            self._set_error(err)
+            raise
+        self._connection = connection
+        self._opened_at = self._hass.loop.time()
+        self.signal_strength = connection.signal_strength
+        self.product_id = connection.product_id
+        self.last_error = None
+        self._async_end_reauth()
+        self._async_update()
+        return connection
+
+    async def _async_open(self, code: str) -> Connection:
+        """Open a new connection. Stopping does not wait for this."""
+        connection = Connection(self._hass, self.address, self._async_lost)
+        try:
+            async with asyncio.timeout(None) as self._connecting:
+                await connection.async_open(code)
+        except TimeoutError as err:
             raise CannotConnectError from err
-        return controller_id(info.manufacturer_data), client
+        finally:
+            self._connecting = None
+        return connection
 
-    async def _async_session(
+    def _set_error(self, err: Exception) -> None:
+        self.last_error = type(err.__cause__ or err).__name__
+
+    @callback
+    def _async_save_code(self, code: str) -> None:
+        self._hass.config_entries.async_update_entry(
+            self._entry, data={**self._entry.data, CONF_CODE: code}
+        )
+
+    @callback
+    def _async_end_reauth(self) -> None:
+        """Take back the request for a code, as the lights accepted one."""
+        for flow in list(
+            self._entry.async_get_active_flows(self._hass, {SOURCE_REAUTH})
+        ):
+            self._hass.config_entries.flow.async_abort(flow["flow_id"])
+
+    @callback
+    def _async_received(
         self,
-        client: BleakClientWithServiceCache,
-        controller: bytes,
-        code: str,
-        commands: Sequence[Command],
+        service_info: bluetooth.BluetoothServiceInfoBleak,
+        change: bluetooth.BluetoothChange,
     ) -> None:
-        await asyncio.sleep(CONNECT_PAUSE)
-        nonce = secrets.token_bytes(NONCE_SIZE)
-        await client.write_gatt_char(
-            LOGIN_UUID, login_request(code, nonce), response=True
-        )
-        reply = bytes(await client.read_gatt_char(LOGIN_UUID))
-        session = Session(
-            controller, code, nonce, reply, sequence=secrets.randbelow(0xFFFF)
-        )
-        if not commands:
-            return
-        # The app does this first as well. The lights also work without it.
-        try:
-            await client.write_gatt_char(NOTIFY_UUID, ENABLE_NOTIFY, response=True)
-        except BleakError as err:
-            _LOGGER.debug("Notifications not enabled: %s", type(err).__name__)
-        for index, command in enumerate(commands):
-            if index:
-                await asyncio.sleep(COMMAND_PAUSE)
-            await client.write_gatt_char(
-                COMMAND_UUID, session.encrypt(command), response=False
-            )
-        await asyncio.sleep(CLOSE_PAUSE)
+        if not self._received:
+            self._received = True
+            self._wake.set()
+            self._async_update()
 
-    @staticmethod
-    async def _async_disconnect(client: BleakClientWithServiceCache) -> None:
-        try:
-            await client.disconnect()
-        except BLEAK_RETRY_EXCEPTIONS as err:
-            _LOGGER.debug("Disconnect failed: %s", type(err).__name__)
+    @callback
+    def _async_not_received(
+        self, service_info: bluetooth.BluetoothServiceInfoBleak
+    ) -> None:
+        self._received = False
+        self._async_update()
+
+    @callback
+    def _async_lost(self) -> None:
+        self._wake.set()
+        self._async_update()
+
+    @callback
+    def _async_update(self) -> None:
+        """Log a change once, and let the light show it."""
+        if self.available == self._was_available:
+            return
+        self._was_available = self.available
+        _LOGGER.info("The lights are %s", "back" if self.available else "out of reach")
+        if self._listener is not None:
+            self._listener()
+
+    async def _async_ha_stops(self, event: Event) -> None:
+        await self.async_stop()

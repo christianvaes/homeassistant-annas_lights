@@ -42,7 +42,7 @@
           "address": "Lichter"
         },
         "data_description": {
-          "address": "In Klammern steht der Code der Lichter. Vergleiche ihn mit dem Code in der App Annas Lights."
+          "address": "Sind mehrere Sets in Reichweite, steht das nächste oben."
         },
         "description": "Diese Lichter sind in Reichweite.",
         "title": "Lichter auswählen"

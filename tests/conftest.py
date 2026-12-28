@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import AsyncGenerator, Callable, Generator
 from dataclasses import dataclass, field
 import time
 from typing import Any
@@ -12,6 +13,7 @@ from bleak.exc import BleakError
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 import pytest
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry
@@ -30,6 +32,7 @@ OTHER_CODE = "7305"
 TITLE = "Anna's Lights EEFF"
 ENTITY_ID = "light.anna_s_lights_eeff"
 
+CONNECTION = "custom_components.annas_lights.connection"
 CONTROLLER = "custom_components.annas_lights.controller"
 
 
@@ -49,10 +52,11 @@ class Lights:
     product: bytes = b"\x04\x00\x01\x02\x00"
     received: list[tuple[int, int]] = field(default_factory=list)
     connections: int = 0
-    connected: bool = False
+    is_connected: bool = False
     # The writes to a characteristic that fail, by the end of its UUID.
     failures: list[str] = field(default_factory=list)
     refuse_connection: bool = False
+    on_disconnect: Callable[[Any], None] | None = None
     _key: bytes = b""
     _reply: bytes = b""
     _last_sequence: int = 0
@@ -75,7 +79,7 @@ class Lights:
         )
 
     async def write_gatt_char(self, uuid: str, data: bytes, response: bool) -> None:
-        assert self.connected
+        assert self.is_connected
         end = uuid[-2:]
         if end in self.failures:
             self.failures.remove(end)
@@ -92,10 +96,17 @@ class Lights:
         return bytearray(self._reply)
 
     async def disconnect(self) -> None:
-        self.connected = False
+        self.drop()
         if "disconnect" in self.failures:
             self.failures.remove("disconnect")
             raise BleakError("gone")
+
+    def drop(self) -> None:
+        """End the connection, which Bluetooth reports to who opened it."""
+        if self.is_connected:
+            self.is_connected = False
+            assert self.on_disconnect is not None
+            self.on_disconnect(self)
 
     def _login(self, data: bytes) -> None:
         nonce, proof = data[1:9], data[9:17]
@@ -165,19 +176,28 @@ def connections() -> Generator[dict[str, Lights]]:
         lights = in_reach[device.address]
         if lights.refuse_connection:
             raise BleakError("busy")
-        assert not lights.connected, "one connection at a time"
+        assert not lights.is_connected, "one connection at a time"
         lights.connections += 1
-        lights.connected = True
+        lights.is_connected = True
+        lights.on_disconnect = kwargs["disconnected_callback"]
         return lights
 
     with (
-        patch(f"{CONTROLLER}.establish_connection", establish_connection),
-        patch(f"{CONTROLLER}.CONNECT_PAUSE", 0),
-        patch(f"{CONTROLLER}.COMMAND_PAUSE", 0),
-        patch(f"{CONTROLLER}.CLOSE_PAUSE", 0),
+        patch(f"{CONNECTION}.establish_connection", establish_connection),
+        patch(f"{CONNECTION}.CONNECT_PAUSE", 0),
+        patch(f"{CONNECTION}.COMMAND_PAUSE", 0),
+        patch(f"{CONNECTION}.CLOSE_PAUSE", 0),
+        patch(f"{CONTROLLER}.RECONNECT_PAUSE", 0),
+        patch(f"{CONTROLLER}.STABLE_AFTER", 0),
     ):
         yield in_reach
-    assert not [lights for lights in in_reach.values() if lights.connected]
+
+
+async def settle(hass: HomeAssistant) -> None:
+    """Let the task that stays connected do its work. It never ends by itself."""
+    for _ in range(30):
+        await asyncio.sleep(0)
+    await hass.async_block_till_done()
 
 
 @pytest.fixture
@@ -204,8 +224,11 @@ def entry(hass: HomeAssistant) -> MockConfigEntry:
 @pytest.fixture
 async def loaded(
     hass: HomeAssistant, lights: Lights, entry: MockConfigEntry
-) -> MockConfigEntry:
-    """A config entry with its lights in reach."""
+) -> AsyncGenerator[MockConfigEntry]:
+    """A config entry that is connected to its lights."""
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return entry
+    await settle(hass)
+    assert lights.is_connected
+    yield entry
+    if entry.state is ConfigEntryState.LOADED:
+        await hass.config_entries.async_unload(entry.entry_id)

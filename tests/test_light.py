@@ -5,17 +5,20 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import json
+import logging
 from pathlib import Path
 import time
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from bleak.exc import BleakError
 import pytest
 
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
@@ -27,17 +30,20 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.components.bluetooth import patch_bluetooth_time
 
+from custom_components.annas_lights.connection import CannotConnectError
 from custom_components.annas_lights.const import DOMAIN
-from custom_components.annas_lights.telink import EFFECTS, login_request
+from custom_components.annas_lights.telink import EFFECTS, login_request, power
 
 from .conftest import (
     ADDRESS,
     CODE,
+    CONNECTION,
     CONTROLLER,
     ENTITY_ID,
     OTHER_ADDRESS,
     OTHER_CODE,
     Lights,
+    settle,
 )
 
 ON, OFF = (0xD0, 1), (0xD0, 0)
@@ -62,7 +68,7 @@ async def test_state_is_unknown_until_the_first_command(
     assert state.state == "unknown"
     assert state.attributes["effect_list"] == list(EFFECTS)
     assert state.attributes["supported_color_modes"] == ["brightness"]
-    assert lights.connections == 0
+    assert lights.received == []
 
 
 async def test_on_and_off(
@@ -74,7 +80,7 @@ async def test_on_and_off(
     await call(hass, "turn_off")
     assert shown(hass).state == "off"
     assert lights.received == [ON, OFF]
-    assert lights.connections == 2
+    assert lights.connections == 1
 
 
 @pytest.mark.parametrize(("value", "sent"), [(1, 1), (3, 1), (128, 50), (255, 100)])
@@ -116,15 +122,34 @@ async def test_a_dropped_connection_is_tried_once_more(
     assert lights.connections == 2
 
 
+async def test_a_connection_that_ends_between_two_commands(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    write = lights.write_gatt_char
+
+    async def write_and_drop(uuid: str, data: bytes, response: bool) -> None:
+        await write(uuid, data, response)
+        if lights.received == [ON] and lights.connections == 1:
+            lights.drop()
+
+    with patch.object(lights, "write_gatt_char", write_and_drop):
+        await call(hass, "turn_on", effect="Steady on")
+
+    assert lights.received == [ON, ON, (0xF7, 0)]
+    assert lights.connections == 2
+
+
 async def test_notifications_are_not_needed(
     hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
     lights.failures = ["11"]
+    lights.drop()
+    await settle(hass)
 
     await call(hass, "turn_on")
 
     assert lights.received == [ON]
-    assert lights.connections == 1
+    assert lights.failures == []
 
 
 async def test_failure_keeps_the_old_state(
@@ -132,19 +157,21 @@ async def test_failure_keeps_the_old_state(
 ) -> None:
     await call(hass, "turn_on")
     lights.failures = ["12", "12"]
+    before = lights.connections
 
     with pytest.raises(HomeAssistantError) as err:
         await call(hass, "turn_off")
 
     assert err.value.translation_key == "cannot_connect"
     assert shown(hass).state == "on"
-    assert lights.connections == 3
+    assert lights.connections == before + 1
 
 
 async def test_a_connected_phone_gives_an_error(
     hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
     lights.refuse_connection = True
+    lights.drop()
 
     with pytest.raises(HomeAssistantError) as err:
         await call(hass, "turn_on")
@@ -157,6 +184,7 @@ async def test_new_code_is_taken_over(
 ) -> None:
     lights.code = lights.name = OTHER_CODE
     lights.advertise(hass)
+    lights.drop()
 
     await call(hass, "turn_on")
 
@@ -178,7 +206,8 @@ async def test_new_code_from_before_the_connection(
         lights.advertise(hass)
         return login_request(code, nonce)
 
-    with patch(f"{CONTROLLER}.login_request", connected):
+    with patch(f"{CONNECTION}.login_request", connected):
+        lights.drop()
         await call(hass, "turn_on")
 
     assert loaded.data["code"] == OTHER_CODE
@@ -188,6 +217,7 @@ async def test_request_for_a_code_goes_away_when_it_is_found(
     hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
     lights.code = OTHER_CODE
+    lights.drop()
     with pytest.raises(HomeAssistantError):
         await call(hass, "turn_on")
     await hass.async_block_till_done()
@@ -207,14 +237,16 @@ async def test_incomplete_advertisement(
     # Without the address in it, the controller would ignore every command.
     info = MagicMock(manufacturer_data={}, address=lights.address)
     info.name = CODE
+    before = lights.connections
+    lights.drop()
     with (
-        patch(f"{CONTROLLER}.bluetooth.async_last_service_info", return_value=info),
+        patch(f"{CONNECTION}.bluetooth.async_last_service_info", return_value=info),
         pytest.raises(HomeAssistantError) as err,
     ):
         await call(hass, "turn_on")
 
     assert err.value.translation_key == "cannot_connect"
-    assert lights.connections == 0
+    assert lights.connections == before
 
 
 async def test_unknown_effect(
@@ -224,7 +256,7 @@ async def test_unknown_effect(
         await call(hass, "turn_on", effect="steady")
 
     assert err.value.translation_key == "unknown_effect"
-    assert lights.connections == 0
+    assert lights.received == []
 
 
 def test_debug_logging_leaves_out_libraries_that_log_the_code() -> None:
@@ -244,6 +276,7 @@ async def test_refused_code_asks_for_a_new_one(
     lights.code = OTHER_CODE
     lights.name = name
     lights.advertise(hass)
+    lights.drop()
 
     with pytest.raises(HomeAssistantError) as err:
         await call(hass, "turn_on")
@@ -266,7 +299,7 @@ async def test_commands_wait_for_each_other(
     )
 
     assert len(lights.received) == 4
-    assert lights.connections == 3
+    assert lights.connections == 1
 
 
 async def test_two_sets_with_the_same_code(
@@ -294,20 +327,276 @@ async def test_two_sets_with_the_same_code(
     assert shown(hass).state == "unknown"
 
 
-async def test_out_of_reach_and_back(
+async def silence(hass: HomeAssistant) -> None:
+    """Let the time pass after which Bluetooth takes a device to be gone."""
+    later = FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS + 60
+    with patch_bluetooth_time(time.monotonic() + later):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=later))
+        await settle(hass)
+
+
+async def test_connected_lights_are_silent_and_in_reach(
     hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
     await call(hass, "turn_on")
-    later = FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS + 60
 
-    with patch_bluetooth_time(time.monotonic() + later):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=later))
-        await hass.async_block_till_done()
+    await silence(hass)
+
+    assert shown(hass).state == "on"
+    assert lights.connections == 1
+
+
+async def test_out_of_reach_and_back(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    lights: Lights,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    await call(hass, "turn_on")
+    await silence(hass)
+
+    lights.drop()
+    await settle(hass)
     assert shown(hass).state == "unavailable"
+    assert caplog.text.count("out of reach") == 1
 
     lights.advertise(hass)
-    await hass.async_block_till_done()
+    await settle(hass)
     assert shown(hass).state == "on"
+    assert lights.is_connected
+    assert lights.connections == 2
+    assert caplog.text.count("The lights are back") == 1
+
+
+async def test_connects_again_after_a_loss(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    lights.drop()
+    assert not lights.is_connected
+
+    await settle(hass)
+
+    assert lights.is_connected
+    assert shown(hass).state != "unavailable"
+
+
+async def test_keeps_trying_to_connect(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    lights.refuse_connection = True
+    with patch(f"{CONTROLLER}.FIRST_RETRY", 0):
+        lights.drop()
+        await settle(hass)
+        assert not lights.is_connected
+
+        lights.refuse_connection = False
+        await settle(hass)
+
+    assert lights.is_connected
+
+
+async def test_waits_longer_after_each_failure(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    pauses: list[float] = []
+    timeout = asyncio.timeout
+
+    def record(delay: float | None) -> asyncio.Timeout:
+        if delay is None:
+            return timeout(None)
+        pauses.append(delay)
+        return timeout(0 if len(pauses) < 7 else None)
+
+    lights.refuse_connection = True
+    with patch(f"{CONTROLLER}.asyncio.timeout", record):
+        lights.drop()
+        for _ in range(5):
+            await settle(hass)
+
+    assert pauses == [10, 20, 40, 80, 160, 300, 300]
+
+
+async def test_waits_after_a_connection_that_did_not_last(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    with patch(f"{CONTROLLER}.STABLE_AFTER", 60):
+        lights.drop()
+        await settle(hass)
+
+    assert not lights.is_connected
+    # A command does not wait for that.
+    await call(hass, "turn_on")
+    assert lights.is_connected
+
+
+async def test_an_unexpected_error_does_not_end_it(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    lights: Lights,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with (
+        patch(f"{CONTROLLER}.FIRST_RETRY", 0),
+        patch(f"{CONNECTION}.login_request", side_effect=[OSError(ADDRESS)]),
+    ):
+        lights.drop()
+        await settle(hass)
+    assert "Unexpected error: OSError" in caplog.text
+    assert ADDRESS not in caplog.text
+    caplog.clear()
+
+    await settle(hass)
+    assert lights.is_connected
+
+
+async def test_a_loss_during_the_login(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    write = lights.write_gatt_char
+
+    async def lose(uuid: str, data: bytes, response: bool) -> None:
+        if uuid.endswith("11"):
+            lights.refuse_connection = True
+            lights.drop()
+            raise BleakError
+        await write(uuid, data, response)
+
+    with patch.object(lights, "write_gatt_char", lose):
+        lights.drop()
+        await settle(hass)
+
+    assert not loaded.runtime_data.connected
+
+
+async def test_stopping_does_not_wait_for_a_connection(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    async def never(*args: Any, **kwargs: Any) -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.05)
+
+    with patch(f"{CONNECTION}.establish_connection", never):
+        lights.drop()
+        command = hass.async_create_task(
+            loaded.runtime_data.async_send([power(on=True)])
+        )
+        await asyncio.sleep(0)
+        stop = loaded.runtime_data.async_stop
+        async with asyncio.timeout(1):
+            first = hass.async_create_task(stop())
+            await asyncio.sleep(0.02)
+            await stop()
+            await first
+        with pytest.raises(CannotConnectError):
+            await command
+
+
+async def test_the_last_command_gets_time_to_arrive(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    with patch(f"{CONNECTION}.CLOSE_PAUSE", 0.1):
+        await call(hass, "turn_off")
+        sent = time.monotonic()
+        assert await hass.config_entries.async_unload(loaded.entry_id)
+
+    assert not lights.is_connected
+    assert time.monotonic() - sent > 0.05
+
+
+async def test_shows_the_new_state_right_away(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    states: list[str] = []
+    write = lights.write_gatt_char
+
+    async def slow(uuid: str, data: bytes, response: bool) -> None:
+        states.append(shown(hass).state)
+        await write(uuid, data, response)
+
+    with patch.object(lights, "write_gatt_char", slow):
+        await call(hass, "turn_on")
+
+    assert states == ["on"]
+
+
+async def test_stays_disconnected_after_it_stopped(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    controller = loaded.runtime_data
+    assert await hass.config_entries.async_unload(loaded.entry_id)
+
+    # A command that was still waiting for its turn.
+    with pytest.raises(CannotConnectError):
+        await controller.async_send([power(on=True)])
+
+    assert not lights.is_connected
+
+
+async def test_a_late_report_about_the_refused_connection(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    refused: list[Any] = []
+
+    def login(code: str, nonce: bytes) -> bytes:
+        refused.append(lights.on_disconnect)
+        return login_request(code, nonce)
+
+    lights.code = lights.name = OTHER_CODE
+    lights.advertise(hass)
+    with patch(f"{CONNECTION}.login_request", login):
+        lights.drop()
+        await settle(hass)
+    assert lights.is_connected
+
+    refused[0](lights)
+
+    assert loaded.runtime_data.connected
+
+
+async def test_tries_again_after_a_refusal(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    lights.code = OTHER_CODE
+    with patch(f"{CONTROLLER}.LAST_RETRY", 0):
+        lights.drop()
+        await settle(hass)
+        assert not lights.is_connected
+
+        lights.code = CODE
+        await settle(hass)
+
+    assert lights.is_connected
+
+
+async def test_a_refusal_that_does_not_last(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    lights.code = OTHER_CODE
+    lights.drop()
+    await settle(hass)
+    assert hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+    lights.code = CODE
+    await call(hass, "turn_on")
+
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+@pytest.mark.parametrize("stop", ["unload", "shutdown"])
+async def test_disconnects_when_it_stops(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights, stop: str
+) -> None:
+    if stop == "unload":
+        assert await hass.config_entries.async_unload(loaded.entry_id)
+    else:
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await settle(hass)
+
+    assert not lights.is_connected
+    assert lights.connections == 1
 
 
 async def test_setup_without_the_lights(
@@ -326,11 +615,12 @@ async def test_setup_without_the_lights(
 
 
 async def test_lights_that_left_just_before_a_command(
-    hass: HomeAssistant, loaded: MockConfigEntry
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
+    lights.drop()
     with (
         patch(
-            "custom_components.annas_lights.controller.bluetooth"
+            "custom_components.annas_lights.connection.bluetooth"
             ".async_last_service_info",
             return_value=None,
         ),

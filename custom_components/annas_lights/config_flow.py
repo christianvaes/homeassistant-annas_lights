@@ -17,8 +17,8 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS, CONF_CODE
 from homeassistant.helpers.selector import TextSelector
 
+from .connection import CannotConnectError, advertised_code, async_check_code
 from .const import DOMAIN, NAME
-from .controller import CannotConnectError, Controller, advertised_code
 from .telink import (
     PRODUCT_ID,
     LoginRefusedError,
@@ -104,8 +104,8 @@ class AnnasLightsConfigFlow(ConfigFlow, domain=DOMAIN):
         if not self._found:
             return self.async_abort(reason="no_devices_found")
         choices = {
-            address: f"{_title(info)} ({info.name})"
-            for address, info in self._found.items()
+            info.address: _title(info)
+            for info in sorted(self._found.values(), key=lambda i: i.rssi, reverse=True)
         }
         return self.async_show_form(
             step_id="user",
@@ -195,9 +195,8 @@ class AnnasLightsConfigFlow(ConfigFlow, domain=DOMAIN):
         """Log in, and return an error key or ``None`` if the code is right."""
         if not is_valid_code(code):
             return "invalid_code"
-        controller = Controller(self.hass, address, code)
         try:
-            await controller.async_login()
+            await async_check_code(self.hass, address, code)
         except LoginRefusedError:
             return "invalid_code"
         except CannotConnectError:

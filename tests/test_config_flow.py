@@ -17,12 +17,13 @@ from custom_components.annas_lights.const import DOMAIN
 from .conftest import (
     ADDRESS,
     CODE,
-    CONTROLLER,
+    CONNECTION,
     ENTITY_ID,
     OTHER_ADDRESS,
     OTHER_CODE,
     TITLE,
     Lights,
+    settle,
 )
 
 
@@ -149,7 +150,7 @@ async def test_unexpected_error_can_be_tried_again(
     hass: HomeAssistant, lights: Lights
 ) -> None:
     flow = await discovered(hass)
-    with patch(f"{CONTROLLER}.login_request", side_effect=ValueError):
+    with patch(f"{CONNECTION}.login_request", side_effect=ValueError):
         result = await step(hass, flow)
     assert result["errors"] == {"base": "unknown"}
 
@@ -228,11 +229,13 @@ async def test_new_code(
     hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
     lights.code = OTHER_CODE
-    result = await loaded.start_reauth_flow(hass)
+    lights.drop()
+    await settle(hass)
+    (result,) = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert result["step_id"] == "reauth_confirm"
-    assert result["description_placeholders"]["name"] == TITLE
 
     result = await step(hass, result, {"code": CODE})
+    assert result["description_placeholders"]["name"] == TITLE
     assert result["errors"] == {"base": "invalid_code"}
 
     result = await step(hass, result, {"code": OTHER_CODE})

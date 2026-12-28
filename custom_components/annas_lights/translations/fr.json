@@ -42,7 +42,7 @@
           "address": "Lumières"
         },
         "data_description": {
-          "address": "Le code des lumières est entre parenthèses. Comparez-le avec le code dans l'application Annas Lights."
+          "address": "Si plusieurs guirlandes sont à portée, la plus proche est en haut."
         },
         "description": "Ces lumières sont à portée.",
         "title": "Choisir les lumières"

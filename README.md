@@ -36,8 +36,7 @@ trademark of Anna's Collection.
    time, so Home Assistant cannot find them while a phone is connected.
 2. Open the repository in the Marketplace with the button above and choose
    *Install*. Home Assistant opens the setup right away.
-3. Choose your lights. The code between brackets is the verification code in the
-   app.
+3. Choose your lights. With more sets in reach, the nearest is at the top.
 
 Home Assistant only asks for a code when it cannot find the right one itself.
 
@@ -68,10 +67,11 @@ automation.
 
 - The lights do not report their state. Home Assistant shows what it sent last, so
   a change in the app is not visible.
-- Home Assistant connects for each command, so a command takes a few seconds.
-- The app and Home Assistant cannot be connected at the same time.
-- The lights send out their code as their Bluetooth name. Anyone near them can read
-  it and control the lights.
+- Home Assistant stays connected, so that the lights react quickly. The app cannot
+  connect in the meantime. To use the app, disable the integration first.
+- With a Bluetooth proxy, each set uses one of its connections.
+- The lights send out their code as their Bluetooth name when nothing is connected.
+  Anyone near them can read it, so choose a code that you do not use elsewhere.
 - The timer of the app is not supported.
 
 ## Troubleshooting
@@ -94,8 +94,9 @@ app.
 
 ## Credits
 
-The protocol was first described by
-[MWestenberg](https://github.com/MWestenberg/Anna-lights-Home-Assistant-integration).
+The protocol is based on the description by
+[MWestenberg](https://github.com/MWestenberg/Anna-lights-Home-Assistant-integration),
+checked on real lights.
 
 ## Support the project
 

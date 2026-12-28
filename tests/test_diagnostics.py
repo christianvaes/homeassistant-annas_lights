@@ -21,6 +21,7 @@ async def test_diagnostics(
     hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
     lights.refuse_connection = True
+    lights.drop()
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             "light", "turn_on", {"entity_id": ENTITY_ID}, blocking=True
@@ -30,7 +31,9 @@ async def test_diagnostics(
 
     assert result == {
         "in_reach": True,
+        "connected": False,
         "signal_strengths": [],
+        "signal_strength_at_connect": -70,
         "product_id": "0400",
         "last_error": "BleakError",
     }
@@ -46,7 +49,9 @@ async def test_diagnostics_without_the_lights(
 
     assert await async_get_config_entry_diagnostics(hass, entry) == {
         "in_reach": False,
+        "connected": False,
         "signal_strengths": [],
+        "signal_strength_at_connect": None,
         "product_id": None,
         "last_error": None,
     }
