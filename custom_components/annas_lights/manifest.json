@@ -1,0 +1,22 @@
+{
+  "domain": "annas_lights",
+  "name": "Anna's Lights",
+  "bluetooth": [
+    {
+      "connectable": true,
+      "manufacturer_data_start": [17, 2],
+      "manufacturer_id": 529
+    }
+  ],
+  "categories": ["lighting.led_strips_controllers"],
+  "codeowners": ["@christianvaes"],
+  "config_flow": true,
+  "connectivity": ["bluetooth"],
+  "dependencies": ["bluetooth_adapters"],
+  "documentation": "https://github.com/christianvaes/homeassistant-annas_lights",
+  "integration_type": "device",
+  "iot_class": "assumed_state",
+  "issue_tracker": "https://github.com/christianvaes/homeassistant-annas_lights/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

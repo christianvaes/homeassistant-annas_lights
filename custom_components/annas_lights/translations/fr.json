@@ -1,0 +1,63 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Ces lumières sont déjà configurées.",
+      "no_devices_found": "Aucune nouvelle lumière trouvée. Vérifiez qu'elles sont alimentées et qu'aucun téléphone n'y est connecté.",
+      "not_supported": "Cet appareil n'est pas une guirlande prise en charge.",
+      "reauth_successful": "Le nouveau code est enregistré."
+    },
+    "error": {
+      "cannot_connect": "Pas de connexion avec les lumières. Vérifiez qu'elles sont alimentées et à portée, et qu'aucun téléphone n'y est connecté.",
+      "invalid_code": "Les lumières n'acceptent pas ce code.",
+      "unknown": "Une erreur s'est produite. Les détails sont dans le journal."
+    },
+    "flow_title": "{name}",
+    "step": {
+      "code": {
+        "data": {
+          "code": "Code"
+        },
+        "data_description": {
+          "code": "Le code de vérification de ces lumières dans l'application Annas Lights."
+        },
+        "description": "Home Assistant n'a pas pu trouver lui-même le code de ces lumières.",
+        "title": "Saisir le code"
+      },
+      "confirm": {
+        "description": "Voulez-vous ajouter {name} ? N'ajoutez que vos propres lumières.",
+        "title": "Ajouter les lumières"
+      },
+      "reauth_confirm": {
+        "data": {
+          "code": "Code"
+        },
+        "data_description": {
+          "code": "Le code de vérification de ces lumières dans l'application Annas Lights."
+        },
+        "description": "{name} n'accepte plus le code enregistré. Cela arrive lorsque le code a été changé dans l'application.",
+        "title": "Saisir le nouveau code"
+      },
+      "user": {
+        "data": {
+          "address": "Lumières"
+        },
+        "data_description": {
+          "address": "Le code des lumières est entre parenthèses. Comparez-le avec le code dans l'application Annas Lights."
+        },
+        "description": "Ces lumières sont à portée.",
+        "title": "Choisir les lumières"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Pas de connexion avec les lumières. Vérifiez qu'elles sont alimentées et qu'aucun téléphone n'y est connecté."
+    },
+    "login_refused": {
+      "message": "Les lumières n'acceptent pas le code. Saisissez le nouveau code dans Home Assistant."
+    },
+    "unknown_effect": {
+      "message": "Les lumières n'ont pas d'effet {effect}. Choisissez-en un dans la liste de la lumière."
+    }
+  }
+}

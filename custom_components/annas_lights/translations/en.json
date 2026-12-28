@@ -1,0 +1,63 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "These lights are already set up.",
+      "no_devices_found": "No new lights found. Check that they have power and that no phone is connected to them.",
+      "not_supported": "This device is not a supported set of lights.",
+      "reauth_successful": "The new code is saved."
+    },
+    "error": {
+      "cannot_connect": "No connection with the lights. Check that they have power and are in reach, and that no phone is connected to them.",
+      "invalid_code": "The lights do not accept this code.",
+      "unknown": "Something went wrong. The log has the details."
+    },
+    "flow_title": "{name}",
+    "step": {
+      "code": {
+        "data": {
+          "code": "Code"
+        },
+        "data_description": {
+          "code": "The verification code of these lights in the Annas Lights app."
+        },
+        "description": "Home Assistant could not find the code of these lights itself.",
+        "title": "Enter the code"
+      },
+      "confirm": {
+        "description": "Do you want to add {name}? Only add your own lights.",
+        "title": "Add the lights"
+      },
+      "reauth_confirm": {
+        "data": {
+          "code": "Code"
+        },
+        "data_description": {
+          "code": "The verification code of these lights in the Annas Lights app."
+        },
+        "description": "{name} no longer accepts the saved code. This happens when the code was changed in the app.",
+        "title": "Enter the new code"
+      },
+      "user": {
+        "data": {
+          "address": "Lights"
+        },
+        "data_description": {
+          "address": "The code of the lights is between brackets. Compare it with the code in the Annas Lights app."
+        },
+        "description": "These lights are in reach.",
+        "title": "Choose the lights"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "No connection with the lights. Check that they have power and that no phone is connected to them."
+    },
+    "login_refused": {
+      "message": "The lights do not accept the code. Enter the new code in Home Assistant."
+    },
+    "unknown_effect": {
+      "message": "The lights have no effect {effect}. Choose one from the list of the light."
+    }
+  }
+}

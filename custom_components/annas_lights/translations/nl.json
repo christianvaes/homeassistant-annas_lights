@@ -1,0 +1,63 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Deze lampjes zijn al ingesteld.",
+      "no_devices_found": "Geen nieuwe lampjes gevonden. Controleer of ze stroom hebben en of er geen telefoon mee verbonden is.",
+      "not_supported": "Dit apparaat is geen ondersteunde lichtset.",
+      "reauth_successful": "De nieuwe code is opgeslagen."
+    },
+    "error": {
+      "cannot_connect": "Geen verbinding met de lampjes. Controleer of ze stroom hebben en binnen bereik zijn, en of er geen telefoon mee verbonden is.",
+      "invalid_code": "De lampjes accepteren deze code niet.",
+      "unknown": "Er ging iets mis. De details staan in het logboek."
+    },
+    "flow_title": "{name}",
+    "step": {
+      "code": {
+        "data": {
+          "code": "Code"
+        },
+        "data_description": {
+          "code": "De verificatiecode van deze lampjes in de app Annas Lights."
+        },
+        "description": "Home Assistant kon de code van deze lampjes niet zelf vinden.",
+        "title": "Vul de code in"
+      },
+      "confirm": {
+        "description": "Wil je {name} toevoegen? Voeg alleen je eigen lampjes toe.",
+        "title": "Lampjes toevoegen"
+      },
+      "reauth_confirm": {
+        "data": {
+          "code": "Code"
+        },
+        "data_description": {
+          "code": "De verificatiecode van deze lampjes in de app Annas Lights."
+        },
+        "description": "{name} accepteert de opgeslagen code niet meer. Dit gebeurt als de code in de app is gewijzigd.",
+        "title": "Vul de nieuwe code in"
+      },
+      "user": {
+        "data": {
+          "address": "Lampjes"
+        },
+        "data_description": {
+          "address": "Tussen haakjes staat de code van de lampjes. Vergelijk die met de code in de app Annas Lights."
+        },
+        "description": "Deze lampjes zijn binnen bereik.",
+        "title": "Kies de lampjes"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Geen verbinding met de lampjes. Controleer of ze stroom hebben en of er geen telefoon mee verbonden is."
+    },
+    "login_refused": {
+      "message": "De lampjes accepteren de code niet. Vul de nieuwe code in Home Assistant in."
+    },
+    "unknown_effect": {
+      "message": "De lampjes hebben geen effect {effect}. Kies er een uit de lijst van de lamp."
+    }
+  }
+}

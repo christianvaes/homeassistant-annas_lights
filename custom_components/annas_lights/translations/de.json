@@ -1,0 +1,63 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Diese Lichter sind bereits eingerichtet.",
+      "no_devices_found": "Keine neuen Lichter gefunden. Prüfe, ob sie Strom haben und kein Telefon mit ihnen verbunden ist.",
+      "not_supported": "Dieses Gerät ist keine unterstützte Lichterkette.",
+      "reauth_successful": "Der neue Code ist gespeichert."
+    },
+    "error": {
+      "cannot_connect": "Keine Verbindung zu den Lichtern. Prüfe, ob sie Strom haben und in Reichweite sind und kein Telefon mit ihnen verbunden ist.",
+      "invalid_code": "Die Lichter akzeptieren diesen Code nicht.",
+      "unknown": "Etwas ist schiefgelaufen. Die Details stehen im Protokoll."
+    },
+    "flow_title": "{name}",
+    "step": {
+      "code": {
+        "data": {
+          "code": "Code"
+        },
+        "data_description": {
+          "code": "Der Bestätigungscode dieser Lichter in der App Annas Lights."
+        },
+        "description": "Home Assistant konnte den Code dieser Lichter nicht selbst finden.",
+        "title": "Code eingeben"
+      },
+      "confirm": {
+        "description": "Möchtest du {name} hinzufügen? Füge nur deine eigenen Lichter hinzu.",
+        "title": "Lichter hinzufügen"
+      },
+      "reauth_confirm": {
+        "data": {
+          "code": "Code"
+        },
+        "data_description": {
+          "code": "Der Bestätigungscode dieser Lichter in der App Annas Lights."
+        },
+        "description": "{name} akzeptiert den gespeicherten Code nicht mehr. Das passiert, wenn der Code in der App geändert wurde.",
+        "title": "Neuen Code eingeben"
+      },
+      "user": {
+        "data": {
+          "address": "Lichter"
+        },
+        "data_description": {
+          "address": "In Klammern steht der Code der Lichter. Vergleiche ihn mit dem Code in der App Annas Lights."
+        },
+        "description": "Diese Lichter sind in Reichweite.",
+        "title": "Lichter auswählen"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Keine Verbindung zu den Lichtern. Prüfe, ob sie Strom haben und kein Telefon mit ihnen verbunden ist."
+    },
+    "login_refused": {
+      "message": "Die Lichter akzeptieren den Code nicht. Gib den neuen Code in Home Assistant ein."
+    },
+    "unknown_effect": {
+      "message": "Die Lichter haben keinen Effekt {effect}. Wähle einen aus der Liste des Lichts."
+    }
+  }
+}
