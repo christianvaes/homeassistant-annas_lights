@@ -12,6 +12,8 @@ Control the Christmas lights of Anna's Collection in Home Assistant, locally
 over Bluetooth. For lights that work with the *Annas Lights* app of Golden Power
 (GP).
 
+<img src="images/light.png" alt="The light in Home Assistant with the on and off switch, the dimmer and the effect" width="360">
+
 - **On and off**, by hand or in an automation.
 - **Dimmer**, from 1 to 100%.
 - **Light functions**: the eight functions of the app.
