@@ -15,9 +15,10 @@ from bleak_retry_connector import (
     BleakClientWithServiceCache,
     establish_connection,
 )
+from bluetooth_data_tools import parse_advertisement_data_bytes
 
 from homeassistant.components import bluetooth
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
 from .const import NAME
 from .telink import (
@@ -45,18 +46,57 @@ CONNECT_PAUSE: Final = 0.5
 COMMAND_PAUSE: Final = 0.2
 CLOSE_PAUSE: Final = 1.0
 
+# Long enough for the lights to send themselves out again after a refusal.
+LISTEN_TIME: Final = 5
+
 
 class CannotConnectError(Exception):
     """The controller is out of reach or the connection failed."""
 
 
+def received_code(info: bluetooth.BluetoothServiceInfoBleak) -> str | None:
+    """Return the code in the packet itself.
+
+    Home Assistant keeps the longest name it received, so a new code that is
+    shorter does not show up there. Not every Bluetooth adapter hands over the
+    packet, and not every packet has the name.
+    """
+    if info.raw is None:
+        return None
+    name = parse_advertisement_data_bytes(info.raw)[0]
+    return name if name and is_valid_code(name) else None
+
+
 def advertised_code(hass: HomeAssistant, address: str) -> str | None:
     """Return the code the controller sends out as its name."""
     info = bluetooth.async_last_service_info(hass, address, connectable=True)
+    if info is None:
+        return None
+    if (code := received_code(info)) is not None:
+        return code
     # Without a name in the advertisement, Home Assistant fills in the address.
-    if info is None or info.name == address or not is_valid_code(info.name):
+    if info.name == address or not is_valid_code(info.name):
         return None
     return info.name
+
+
+async def async_listen_for_code(hass: HomeAssistant, address: str) -> str | None:
+    """Wait a moment for a packet with the code in it."""
+    found: asyncio.Future[str] = hass.loop.create_future()
+
+    @callback
+    def received(info: bluetooth.BluetoothServiceInfoBleak) -> None:
+        if not found.done() and (code := received_code(info)) is not None:
+            found.set_result(code)
+
+    remove = bluetooth.async_register_advertisement_callback(hass, received, address)
+    try:
+        async with asyncio.timeout(LISTEN_TIME):
+            return await found
+    except TimeoutError:
+        return None
+    finally:
+        remove()
 
 
 class Connection:

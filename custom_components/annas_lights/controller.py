@@ -22,6 +22,7 @@ from .connection import (
     CannotConnectError,
     Connection,
     advertised_code,
+    received_code,
 )
 from .telink import Command, LoginRefusedError
 
@@ -47,6 +48,7 @@ class Controller:
         self._entry = entry
         self._connection: Connection | None = None
         self._received = False
+        self._received_code: str | None = None
         self._was_available = False
         self._stopped = False
         self._opened_at = float("-inf")
@@ -87,6 +89,9 @@ class Controller:
                     address=self.address, connectable=True
                 ),
                 bluetooth.BluetoothScanningMode.PASSIVE,
+            ),
+            bluetooth.async_register_advertisement_callback(
+                self._hass, self._async_packet, self.address
             ),
             self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._async_ha_stops),
         ):
@@ -169,25 +174,21 @@ class Controller:
             await asyncio.sleep(RECONNECT_PAUSE)
 
     async def _async_connect(self) -> Connection:
-        """Return an open connection. When refused, try the code sent out now.
+        """Return an open connection. When refused, try the codes sent out now.
 
-        That code changes when the lights are paired again in the app.
+        The code changes when the lights are paired again in the app.
         """
         if self._connection is not None and self._connection.is_open:
             return self._connection
         if self._stopped:
             raise CannotConnectError
         # Read it first. Once connected, the name can change to an internal one.
-        advertised = advertised_code(self._hass, self.address)
         stored = self._entry.data[CONF_CODE]
+        codes = dict.fromkeys(
+            (stored, self._received_code, advertised_code(self._hass, self.address))
+        )
         try:
-            try:
-                connection = await self._async_open(stored)
-            except LoginRefusedError:
-                if advertised is None or advertised == stored:
-                    raise
-                connection = await self._async_open(advertised)
-                self._async_save_code(advertised)
+            connection = await self._async_open_first([code for code in codes if code])
         except LoginRefusedError as err:
             self._set_error(err)
             self._entry.async_start_reauth(self._hass)
@@ -203,6 +204,18 @@ class Controller:
         self._async_end_reauth()
         self._async_update()
         return connection
+
+    async def _async_open_first(self, codes: list[str]) -> Connection:
+        """Open a connection with the first code that is accepted, and save it."""
+        for code in codes:
+            try:
+                connection = await self._async_open(code)
+            except LoginRefusedError:
+                continue
+            if code != self._entry.data[CONF_CODE]:
+                self._async_save_code(code)
+            return connection
+        raise LoginRefusedError
 
     async def _async_open(self, code: str) -> Connection:
         """Open a new connection. Stopping does not wait for this."""
@@ -243,6 +256,16 @@ class Controller:
             self._received = True
             self._wake.set()
             self._async_update()
+
+    @callback
+    def _async_packet(self, service_info: bluetooth.BluetoothServiceInfoBleak) -> None:
+        """Remember the code, and try it at once when it is a new one."""
+        code = received_code(service_info)
+        if code is None or code == self._received_code:
+            return
+        self._received_code = code
+        if code != self._entry.data[CONF_CODE] and not self.connected:
+            self._wake.set()
 
     @callback
     def _async_not_received(

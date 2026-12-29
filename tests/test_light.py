@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 import json
 import logging
@@ -16,6 +17,7 @@ import pytest
 
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
+    async_last_service_info,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -111,6 +113,32 @@ async def test_effect(
     assert shown(hass).attributes["effect"] == name
 
 
+async def test_turning_on_also_sends_what_is_shown(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    await call(hass, "turn_on", effect="Slo-glo", brightness=128)
+    await call(hass, "turn_off")
+    lights.received.clear()
+
+    await call(hass, "turn_on")
+
+    assert lights.received == [ON, (0xF3, 0), (0xFA, 50)]
+    assert shown(hass).attributes["effect"] == "Slo-glo"
+    assert shown(hass).attributes["brightness"] == 128
+
+
+async def test_dimming_does_not_start_the_effect_again(
+    hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
+) -> None:
+    await call(hass, "turn_on", effect="Slo-glo", brightness=128)
+    lights.received.clear()
+
+    await call(hass, "turn_on", brightness=255)
+    await call(hass, "turn_on", effect="In waves")
+
+    assert lights.received == [ON, (0xFA, 100), ON, (0xF1, 0)]
+
+
 async def test_a_dropped_connection_is_tried_once_more(
     hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
@@ -193,6 +221,72 @@ async def test_new_code_is_taken_over(
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
+async def test_new_code_that_is_shorter_through_a_proxy(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    lights: Lights,
+    proxy: Callable[[Lights], None],
+) -> None:
+    # Home Assistant keeps the longest name it received.
+    lights.name = "JYmeshGP"
+    proxy(lights)
+    lights.code = lights.name = OTHER_CODE
+    proxy(lights)
+    # The name is not in every packet.
+    lights.name = None
+    proxy(lights)
+    info = async_last_service_info(hass, ADDRESS, connectable=True)
+    assert info is not None
+    assert info.name == "JYmeshGP"
+
+    lights.drop()
+    await settle(hass)
+
+    assert lights.is_connected
+    assert loaded.data["code"] == OTHER_CODE
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_new_code_that_the_proxy_did_not_receive(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    lights: Lights,
+    proxy: Callable[[Lights], None],
+) -> None:
+    proxy(lights)
+    lights.code = lights.name = "987654"
+    with patch(f"{CONTROLLER}.advertised_code", return_value="987654"):
+        lights.drop()
+        await settle(hass)
+
+    assert lights.is_connected
+    assert loaded.data["code"] == "987654"
+
+
+async def test_new_code_ends_the_wait_after_a_refusal(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    lights: Lights,
+    proxy: Callable[[Lights], None],
+) -> None:
+    lights.code = OTHER_CODE
+    lights.drop()
+    await settle(hass)
+    assert hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    before = lights.connections
+
+    proxy(lights)
+    await settle(hass)
+    assert lights.connections == before
+
+    lights.name = OTHER_CODE
+    proxy(lights)
+    await settle(hass)
+
+    assert lights.is_connected
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
 async def test_new_code_from_before_the_connection(
     hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
@@ -235,7 +329,7 @@ async def test_incomplete_advertisement(
     hass: HomeAssistant, loaded: MockConfigEntry, lights: Lights
 ) -> None:
     # Without the address in it, the controller would ignore every command.
-    info = MagicMock(manufacturer_data={}, address=lights.address)
+    info = MagicMock(manufacturer_data={}, address=lights.address, raw=None)
     info.name = CODE
     before = lights.connections
     lights.drop()
@@ -655,7 +749,27 @@ async def test_restores_what_was_sent_last(
     assert last.extra_data.as_dict() == {
         **stored,
         "is_on": False,
+        "entry_id": entry.entry_id,
     }
+
+
+@pytest.mark.parametrize("same", [True, False])
+async def test_lights_that_are_added_again_start_without_a_state(
+    hass: HomeAssistant, lights: Lights, entry: MockConfigEntry, same: bool
+) -> None:
+    stored = {
+        "is_on": True,
+        "brightness": 77,
+        "effect": "Slo-glo",
+        "entry_id": entry.entry_id if same else "removed",
+    }
+    mock_restore_cache_with_extra_data(hass, [(State(ENTITY_ID, "on"), stored)])
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settle(hass)
+
+    assert shown(hass).state == ("on" if same else "unknown")
+    await call(hass, "turn_on")
+    assert lights.received == ([ON, (0xF3, 0), (0xFA, 30)] if same else [ON])
 
 
 async def test_unload(hass: HomeAssistant, loaded: MockConfigEntry) -> None:

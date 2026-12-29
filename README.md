@@ -68,7 +68,8 @@ automation.
 ## Known limitations
 
 - The lights do not report their state. Home Assistant shows what it sent last, so
-  a change in the app is not visible.
+  a change in the app or a reset is not visible. Turn the lights on again in Home
+  Assistant to make them match.
 - Home Assistant stays connected, so that the lights react quickly. The app cannot
   connect in the meantime. To use the app, disable the integration first.
 - With a Bluetooth proxy, each set uses one of its connections.

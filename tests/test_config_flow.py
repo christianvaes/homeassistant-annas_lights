@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
 
@@ -132,6 +134,62 @@ async def test_a_wrong_code_is_not_saved_when_the_advertised_one_works(
     result = await step(hass, result, {"code": OTHER_CODE})
 
     assert result["errors"] == {"base": "invalid_code"}
+
+
+async def test_a_shorter_code_through_a_proxy(
+    hass: HomeAssistant,
+    connections: dict[str, Lights],
+    proxy: Callable[[Lights], None],
+) -> None:
+    lights = connections[ADDRESS] = Lights(name="JYmeshGP")
+    proxy(lights)
+    lights.name = CODE
+    proxy(lights)
+
+    assert_added(await step(hass, await discovered(hass)))
+    # Once to check the code and once to stay connected.
+    assert lights.connections == 2
+
+
+async def test_a_refused_code_is_not_tried_again(
+    hass: HomeAssistant,
+    connections: dict[str, Lights],
+    proxy: Callable[[Lights], None],
+) -> None:
+    lights = connections[ADDRESS] = Lights(name="JYmeshGP")
+    proxy(lights)
+    flow = await discovered(hass)
+
+    with patch(f"{CONNECTION}.LISTEN_TIME", 5):
+        adding = hass.async_create_task(step(hass, flow))
+        for _ in range(30):
+            await asyncio.sleep(0)
+        proxy(lights)
+        result = await adding
+
+    assert result["step_id"] == "code"
+    assert lights.connections == 1
+
+
+async def test_a_code_that_comes_in_after_the_refusal(
+    hass: HomeAssistant,
+    connections: dict[str, Lights],
+    proxy: Callable[[Lights], None],
+) -> None:
+    lights = connections[ADDRESS] = Lights(name="JYmeshGP")
+    proxy(lights)
+    lights.name = None
+    proxy(lights)
+    flow = await discovered(hass)
+
+    with patch(f"{CONNECTION}.LISTEN_TIME", 5):
+        adding = hass.async_create_task(step(hass, flow))
+        for _ in range(30):
+            await asyncio.sleep(0)
+        proxy(lights)
+        lights.name = CODE
+        proxy(lights)
+        assert_added(await adding)
 
 
 async def test_connection_error_can_be_tried_again(

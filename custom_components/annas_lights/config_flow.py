@@ -17,7 +17,12 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS, CONF_CODE
 from homeassistant.helpers.selector import TextSelector
 
-from .connection import CannotConnectError, advertised_code, async_check_code
+from .connection import (
+    CannotConnectError,
+    advertised_code,
+    async_check_code,
+    async_listen_for_code,
+)
 from .const import DOMAIN, NAME
 from .telink import (
     PRODUCT_ID,
@@ -132,6 +137,12 @@ class AnnasLightsConfigFlow(ConfigFlow, domain=DOMAIN):
         if code is None:
             return await self.async_step_code()
         error = await self._async_check(self._info.address, code)
+        if error == "invalid_code":
+            # Home Assistant can still have the name from before a new code.
+            newer = await async_listen_for_code(self.hass, self._info.address)
+            if newer is not None and newer != code:
+                code = newer
+                error = await self._async_check(self._info.address, code)
         if error is None:
             return self._create_entry(code)
         if error == "invalid_code":

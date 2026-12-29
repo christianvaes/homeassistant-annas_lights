@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from bleak.exc import BleakError
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from habluetooth import BaseHaRemoteScanner, HaBluetoothConnector, get_manager
 import pytest
 
 from homeassistant.config_entries import ConfigEntryState
@@ -77,6 +78,13 @@ class Lights:
         inject_advertisement_with_time_and_source(
             hass, device, data, time.monotonic(), "local"
         )
+
+    def packet(self) -> bytes:
+        """Return the advertisement the way it goes through the air."""
+        name = b"" if self.name is None else self.name.encode()
+        data = self.manufacturer_data[0x0211]
+        parts = [b"\xff\x11\x02" + data, *([b"\x09" + name] if name else [])]
+        return b"".join(bytes([len(part)]) + part for part in parts)
 
     async def write_gatt_char(self, uuid: str, data: bytes, response: bool) -> None:
         assert self.is_connected
@@ -187,6 +195,7 @@ def connections() -> Generator[dict[str, Lights]]:
         patch(f"{CONNECTION}.CONNECT_PAUSE", 0),
         patch(f"{CONNECTION}.COMMAND_PAUSE", 0),
         patch(f"{CONNECTION}.CLOSE_PAUSE", 0),
+        patch(f"{CONNECTION}.LISTEN_TIME", 0),
         patch(f"{CONTROLLER}.RECONNECT_PAUSE", 0),
         patch(f"{CONTROLLER}.STABLE_AFTER", 0),
     ):
@@ -232,3 +241,24 @@ async def loaded(
     yield entry
     if entry.state is ConfigEntryState.LOADED:
         await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.fixture
+async def proxy(
+    hass: HomeAssistant, bluetooth: None
+) -> AsyncGenerator[Callable[[Lights], None]]:
+    """A Bluetooth proxy. It hands Home Assistant the packets as they are."""
+    scanner = BaseHaRemoteScanner(
+        "proxy", "proxy", HaBluetoothConnector(MagicMock, "proxy", lambda: True), True
+    )
+    stop = scanner.async_setup()
+    unregister = get_manager().async_register_scanner(scanner)
+
+    def receive(lights: Lights) -> None:
+        scanner._async_on_raw_advertisement(
+            lights.address, -40, lights.packet(), {}, time.monotonic()
+        )
+
+    yield receive
+    unregister()
+    stop()

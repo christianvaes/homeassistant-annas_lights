@@ -28,6 +28,7 @@ PARALLEL_UPDATES = 1
 
 BRIGHTNESS_SCALE = (1, 100)
 ATTR_IS_ON = "is_on"
+ATTR_ENTRY_ID = "entry_id"
 
 
 async def async_setup_entry(
@@ -72,8 +73,11 @@ class AnnasLight(LightEntity, RestoreEntity):
         """Restore the last state and follow whether the lights are in reach."""
         await super().async_added_to_hass()
         # The state itself has no brightness when off, and nothing when unavailable.
-        if (last := await self.async_get_last_extra_data()) is not None:
-            data = last.as_dict()
+        last = await self.async_get_last_extra_data()
+        data = {} if last is None else last.as_dict()
+        # Lights that were removed and added again start without a state. Version
+        # 0.1.1 did not store the entry.
+        if data.get(ATTR_ENTRY_ID, self._entry.entry_id) == self._entry.entry_id:
             self._attr_is_on = data.get(ATTR_IS_ON)
             self._attr_brightness = data.get(ATTR_BRIGHTNESS)
             self._attr_effect = data.get(ATTR_EFFECT)
@@ -95,6 +99,7 @@ class AnnasLight(LightEntity, RestoreEntity):
                 ATTR_IS_ON: self._attr_is_on,
                 ATTR_BRIGHTNESS: self._attr_brightness,
                 ATTR_EFFECT: self._attr_effect,
+                ATTR_ENTRY_ID: self._entry.entry_id,
             }
         )
 
@@ -104,6 +109,13 @@ class AnnasLight(LightEntity, RestoreEntity):
         # Always turn on first. The lights can be off while this shows on, for
         # example after a power cut.
         commands = [power(on=True)]
+        # Without a choice, also send what is shown. The lights can be different
+        # after a reset. Not while dimming, as that would start the effect again.
+        if ATTR_EFFECT not in kwargs and ATTR_BRIGHTNESS not in kwargs:
+            if self._attr_effect is not None:
+                kwargs[ATTR_EFFECT] = self._attr_effect
+            if self._attr_brightness is not None:
+                kwargs[ATTR_BRIGHTNESS] = self._attr_brightness
         if ATTR_EFFECT in kwargs:
             if kwargs[ATTR_EFFECT] not in EFFECTS:
                 raise ServiceValidationError(
