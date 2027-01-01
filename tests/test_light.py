@@ -17,7 +17,6 @@ import pytest
 
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
-    async_last_service_info,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -227,7 +226,7 @@ async def test_new_code_that_is_shorter_through_a_proxy(
     lights: Lights,
     proxy: Callable[[Lights], None],
 ) -> None:
-    # Home Assistant keeps the longest name it received.
+    # Home Assistant before 2027.1 keeps the longest name it received.
     lights.name = "JYmeshGP"
     proxy(lights)
     lights.code = lights.name = OTHER_CODE
@@ -235,10 +234,6 @@ async def test_new_code_that_is_shorter_through_a_proxy(
     # The name is not in every packet.
     lights.name = None
     proxy(lights)
-    info = async_last_service_info(hass, ADDRESS, connectable=True)
-    assert info is not None
-    assert info.name == "JYmeshGP"
-
     lights.drop()
     await settle(hass)
 
