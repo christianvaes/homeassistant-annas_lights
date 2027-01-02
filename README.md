@@ -32,12 +32,16 @@ trademark of Anna's Collection.
 
 ## Installation
 
+<!-- ha-marketplace:exclude-start -->
 [![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=christianvaes&repository=homeassistant-annas_lights&category=integration)
+<!-- ha-marketplace:exclude-end -->
 
 1. Turn off Bluetooth on phones with the app. The lights take one connection at a
    time, so Home Assistant cannot find them while a phone is connected.
+   <!-- ha-marketplace:exclude-start -->
 2. Open the repository in the Marketplace with the button above and choose
    *Install*. Home Assistant opens the setup right away.
+   <!-- ha-marketplace:exclude-end -->
 3. Choose your lights. With more sets in reach, the nearest is at the top.
 
 Home Assistant only asks for a code when it cannot find the right one itself.
